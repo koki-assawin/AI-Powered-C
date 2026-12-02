@@ -19,6 +19,11 @@ const CodingWorkspace = () => {
     const [code, setCode] = React.useState(LANGUAGES.c.defaultCode);
     const [activeTab, setActiveTab] = React.useState('workspace'); // 'workspace' | 'description'
 
+    // Python runs in-browser (Pyodide) — start the one-time download before the first run
+    React.useEffect(() => {
+        if (selectedLanguage === 'python' && window.preloadPython) window.preloadPython();
+    }, [selectedLanguage]);
+
     // Grader state
     const [submitting, setSubmitting] = React.useState(false);
     const [sampleRunning, setSampleRunning] = React.useState(false);

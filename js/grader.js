@@ -148,18 +148,111 @@ const runWithJudge0 = async (code, language, stdin) => {
     };
 };
 
+// 0. Python in the browser (Pyodide / WebAssembly) — no shared server, no rate limit.
+//    A whole classroom behind one school IP gets HTTP 429 from Wandbox (2026-12),
+//    so Python runs locally first and only falls back to servers if Pyodide fails to load.
+//    Runs inside a Web Worker so an infinite loop can be killed (TIME LIMIT) without
+//    freezing the page. Runs are queued one at a time per tab.
+const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.29.5/full/';
+const PY_RUN_TIMEOUT_MS  = 10000;
+const PY_LOAD_TIMEOUT_MS = 90000;
+const _PY_WORKER_SRC = `
+importScripts('${PYODIDE_URL}pyodide.js');
+const RUNNER = \`
+import sys, io, traceback, linecache
+def __apcc_run(src, stdin):
+    linecache.cache['main.py'] = (len(src), None, src.splitlines(True), 'main.py')
+    out, err = io.StringIO(), io.StringIO()
+    saved = (sys.stdin, sys.stdout, sys.stderr)
+    sys.stdin, sys.stdout, sys.stderr = io.StringIO(stdin), out, err
+    try:
+        exec(compile(src, 'main.py', 'exec'), {'__name__': '__main__'})
+    except SystemExit:
+        pass
+    except BaseException as e:
+        tb = e.__traceback__.tb_next if e.__traceback__ else None
+        err.write(''.join(traceback.format_exception(type(e), e, tb)))
+    finally:
+        sys.stdin, sys.stdout, sys.stderr = saved
+    return [out.getvalue(), err.getvalue()]
+\`;
+let ready = null;
+const init = () => ready || (ready = loadPyodide({ indexURL: '${PYODIDE_URL}' }).then(py => { py.runPython(RUNNER); return py; }));
+self.onmessage = async (e) => {
+    const { id, type, code, stdin } = e.data;
+    try {
+        const py = await init();
+        if (type === 'init') { self.postMessage({ id, ok: true }); return; }
+        const fn = py.globals.get('__apcc_run');
+        const res = fn(code, stdin || '');
+        const [out, err] = res.toJs(); res.destroy(); fn.destroy();
+        self.postMessage({ id, ok: true, out, err });
+    } catch (err) {
+        self.postMessage({ id, ok: false, error: String(err && err.message || err) });
+    }
+};`;
+let _pyWorker = null, _pyReady = null, _pyMsgId = 0, _pyQueue = Promise.resolve();
+const _pyCall = (msg, timeoutMs) => new Promise((resolve, reject) => {
+    const id = ++_pyMsgId;
+    const w = _pyWorker;
+    const timer = setTimeout(() => { w.removeEventListener('message', onMsg); reject(new Error('timeout')); }, timeoutMs);
+    const onMsg = (e) => {
+        if (e.data.id !== id) return;
+        clearTimeout(timer); w.removeEventListener('message', onMsg);
+        e.data.ok ? resolve(e.data) : reject(new Error(e.data.error));
+    };
+    w.addEventListener('message', onMsg);
+    w.postMessage({ id, ...msg });
+});
+const _pyKill = () => { try { _pyWorker && _pyWorker.terminate(); } catch (_) {} _pyWorker = null; _pyReady = null; };
+const _pyEnsure = () => {
+    if (_pyReady) return _pyReady;
+    const blobUrl = URL.createObjectURL(new Blob([_PY_WORKER_SRC], { type: 'text/javascript' }));
+    _pyWorker = new Worker(blobUrl);
+    _pyReady = _pyCall({ type: 'init' }, PY_LOAD_TIMEOUT_MS).catch(e => { _pyKill(); throw e; });
+    return _pyReady;
+};
+// Start downloading Pyodide in the background (call when a Python course/editor opens).
+window.preloadPython = () => { _pyEnsure().catch(() => {}); };
+
+const runWithPyodide = (code, language, stdin) => {
+    const job = _pyQueue.then(async () => {
+        await _pyEnsure();
+        try {
+            const r = await _pyCall({ type: 'run', code, stdin: stdin || '' }, PY_RUN_TIMEOUT_MS);
+            return { program_output: r.out || '', program_error: r.err || '', compiler_error: '', source: 'pyodide' };
+        } catch (e) {
+            if (e.message !== 'timeout') throw e;
+            _pyKill(); // infinite loop / too slow — restart the interpreter for the next run
+            return {
+                program_output: '',
+                program_error: `Time Limit Exceeded: โปรแกรมทำงานเกิน ${PY_RUN_TIMEOUT_MS / 1000} วินาที (อาจมีลูปไม่รู้จบ หรือรอ input ที่ไม่ได้ป้อน)`,
+                compiler_error: '', source: 'pyodide',
+            };
+        }
+    });
+    _pyQueue = job.catch(() => {});
+    return job;
+};
+
+const _sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
 // Shared entry point for every page (teacher + student editors, grader).
 // Returns { program_output, program_error, compiler_error, source } or throws.
 const runCodeRemote = async (code, language, stdin) => {
     const errors = [];
     const steps = [
+        ['pyodide',  runWithPyodide],
         ['worker',   runWithWorker],
         ['wandbox',  runWithWandbox],
         ['wandbox2', runWithWandbox],
         ['judge0',   runWithJudge0],
     ];
     for (const [name, fn] of steps) {
+        if (fn === runWithPyodide && (language !== 'python' || typeof Worker === 'undefined')) continue;
         if (fn === runWithWandbox && !WANDBOX_COMPILER[language]) continue;
+        // Rate-limited (429) or busy: wait a random 1–3 s before retrying Wandbox
+        if (name === 'wandbox2' && /429|OCI/.test(errors[errors.length - 1] || '')) await _sleep(1000 + Math.random() * 2000);
         try {
             const d = await fn(code, language, stdin);
             console.log('[APCC] run OK via', d.source);
@@ -209,6 +302,21 @@ const runSingleTest = async (code, language, testCase) => {
     };
 };
 
+// Run test cases with at most 2 in flight — firing every case at once from a whole
+// classroom (one shared school IP) is what trips Wandbox's HTTP 429 rate limit.
+const _runTestsLimited = async (code, language, testCases, limit = 2) => {
+    const results = new Array(testCases.length);
+    let next = 0;
+    const lane = async () => {
+        while (next < testCases.length) {
+            const i = next++;
+            results[i] = await runSingleTest(code, language, testCases[i]);
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, testCases.length) }, lane));
+    return results;
+};
+
 // Run code against visible test cases only (for student preview)
 const runSampleTests = async (code, language, assignmentId) => {
     const snap = await db.collection('testCases')
@@ -218,7 +326,7 @@ const runSampleTests = async (code, language, assignmentId) => {
         .get();
 
     const testCases = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    return Promise.all(testCases.map(tc => runSingleTest(code, language, tc)));
+    return _runTestsLimited(code, language, testCases);
 };
 
 // Submission cooldown check (30 seconds between submissions)
@@ -251,7 +359,7 @@ const gradeSubmission = async (studentId, assignmentId, courseId, code, language
         throw new Error('ไม่พบ Test Cases สำหรับโจทย์นี้ กรุณาติดต่อครูผู้สอน');
     }
 
-    const testResults = await Promise.all(testCases.map(tc => runSingleTest(code, language, tc)));
+    const testResults = await _runTestsLimited(code, language, testCases);
     const maxTime = testResults.reduce((m, r) => Math.max(m, r.executionTime), 0);
 
     // Tally results
@@ -329,7 +437,7 @@ const gradeForGuest = async (assignmentId, code, language) => {
     const testCases = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     if (testCases.length === 0) throw new Error('ไม่พบ Test Cases สำหรับโจทย์นี้');
 
-    const testResults = await Promise.all(testCases.map(tc => runSingleTest(code, language, tc)));
+    const testResults = await _runTestsLimited(code, language, testCases);
     const passedTests = testResults.filter(r => r.passed).length;
     const totalTests  = testCases.length;
     const pointsEarned = testCases.reduce((s, tc, i) => s + (testResults[i].passed ? (tc.points || 1) : 0), 0);
