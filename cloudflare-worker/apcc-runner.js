@@ -11,10 +11,35 @@ const JUDGE0_URL  = 'https://ce.judge0.com/submissions?base64_encoded=true&wait=
 const WANDBOX_COMPILER = {
     c:      'gcc-head',
     cpp:    'gcc-head',
-    python: 'cpython-3.12.7',
+    python: 'cpython-3.12.16', // fallback only — resolved live by resolveCompiler
     // java: not on Wandbox (compiles as prog.java → public class Main fails) → Judge0
 };
 const WANDBOX_OPTIONS = { c: '-x c' };
+
+// Wandbox retires pinned CPython versions (cpython-3.12.7 → HTTP 500, 2026-12) and
+// cpython-head is broken → pick newest pinned 3.12/3.13/3.x from the live list (cached 1h).
+const cmpVer = (a, b) => {
+    const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d; }
+    return 0;
+};
+let pyCache = { name: null, at: 0 };
+async function resolveCompiler(language) {
+    if (language !== 'python') return WANDBOX_COMPILER[language];
+    if (pyCache.name && Date.now() - pyCache.at < 3600000) return pyCache.name;
+    try {
+        const res = await fetch('https://wandbox.org/api/list.json', { signal: AbortSignal.timeout(6000) });
+        if (res.ok) {
+            const vers = (await res.json())
+                .map(c => /^cpython-(3\.\d+\.\d+)$/.exec(c.name)).filter(Boolean).map(m => m[1]);
+            for (const pref of ['3.12.', '3.13.', '3.']) {
+                const pick = vers.filter(v => v.startsWith(pref)).sort(cmpVer).pop();
+                if (pick) { pyCache = { name: 'cpython-' + pick, at: Date.now() }; return pyCache.name; }
+            }
+        }
+    } catch (_) {}
+    return WANDBOX_COMPILER.python;
+}
 
 // UTF-8 safe base64 (Judge0 plain-text mode rejects Thai with HTTP 400)
 const b64enc = (str) => { const b = new TextEncoder().encode(str || ''); let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); };
@@ -39,10 +64,11 @@ const isOci = (s) =>
 
 async function compile(code, language, stdin) {
     // ── 1. Wandbox (retry once) ────────────────────────────────
-    for (let i = 0; i < 2 && WANDBOX_COMPILER[language]; i++) {
+    const compiler = WANDBOX_COMPILER[language] ? await resolveCompiler(language) : null;
+    for (let i = 0; i < 2 && compiler; i++) {
         try {
             const body = {
-                compiler: WANDBOX_COMPILER[language],
+                compiler,
                 code,
                 stdin: stdin || '',
             };

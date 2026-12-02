@@ -13,9 +13,42 @@ const JUDGE0_URL  = 'https://ce.judge0.com/submissions?base64_encoded=true&wait=
 const WANDBOX_COMPILER = {
     c:      'gcc-head',
     cpp:    'gcc-head',
-    python: 'cpython-3.12.7',
+    python: 'cpython-3.12.16', // fallback only — resolved live by _resolveWandboxCompiler
 };
 const WANDBOX_OPTIONS = { c: '-x c' };
+
+// Wandbox retires pinned CPython versions without notice (cpython-3.12.7 → HTTP 500,
+// 2026-12) and cpython-head is broken, so resolve the newest pinned 3.12/3.13/3.x
+// from the live list once per page load.
+const _cmpVer = (a, b) => {
+    const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+        const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d;
+    }
+    return 0;
+};
+let _wandboxPyPromise = null;
+const _resolveWandboxCompiler = async (language) => {
+    if (language !== 'python') return WANDBOX_COMPILER[language];
+    if (!_wandboxPyPromise) {
+        _wandboxPyPromise = (async () => {
+            try {
+                const res = await fetchWithTimeout('https://wandbox.org/api/list.json', {}, 6000);
+                if (!res.ok) throw new Error();
+                const vers = (await res.json())
+                    .map(c => /^cpython-(3\.\d+\.\d+)$/.exec(c.name))
+                    .filter(Boolean).map(m => m[1]);
+                for (const pref of ['3.12.', '3.13.', '3.']) {
+                    const pick = vers.filter(v => v.startsWith(pref)).sort(_cmpVer).pop();
+                    if (pick) return 'cpython-' + pick;
+                }
+            } catch (_) {}
+            _wandboxPyPromise = null; // retry resolution next time
+            return WANDBOX_COMPILER.python;
+        })();
+    }
+    return _wandboxPyPromise;
+};
 
 // Judge0 CE language IDs
 const JUDGE0_LANG = { c: 50, cpp: 54, python: 71, java: 62 };
@@ -79,7 +112,7 @@ const runWithWorker = async (code, language, stdin) => {
 
 // 2. Wandbox direct (CORS-enabled, no key)
 const runWithWandbox = async (code, language, stdin) => {
-    const compiler = WANDBOX_COMPILER[language];
+    const compiler = await _resolveWandboxCompiler(language);
     if (!compiler) throw new Error(`unsupported language ${language}`);
     const body = { compiler, code, stdin: stdin || '' };
     if (WANDBOX_OPTIONS[language]) body.options = WANDBOX_OPTIONS[language];
