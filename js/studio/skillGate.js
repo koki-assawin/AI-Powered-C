@@ -23,6 +23,12 @@ const SG_DEFAULT_GATES = {
         { gateId: 'g1', name: 'ด่าน 1 ตัวแปร การรับ-แสดงผล และเงื่อนไข', skillTags: ['condition'] },
         { gateId: 'g2', name: 'ด่าน 2 ฟังก์ชัน',                        skillTags: ['function'] },
     ],
+    cpp_contest: [
+        { gateId: 'g1', name: 'ด่าน 1 พื้นฐานและการตัดสินใจ',  skillTags: ['io', 'condition'] },
+        { gateId: 'g2', name: 'ด่าน 2 ลูปและอาร์เรย์',          skillTags: ['loop', 'array'] },
+        { gateId: 'g3', name: 'ด่าน 3 สตริงและฟังก์ชัน',        skillTags: ['string', 'function'] },
+        { gateId: 'g4', name: 'ด่าน 4 STL และอัลกอริทึม',       skillTags: ['stl', 'algorithm'] },
+    ],
 };
 const SG_GATE_DEFAULTS = { minRatio: 0.6, passScore: 100, required: true };
 const SG_STAGE_LABEL = { practice: 'ฝึก', create: 'สร้าง', share: 'แบ่งปัน' };

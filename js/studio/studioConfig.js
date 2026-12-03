@@ -62,6 +62,12 @@ const STUDIO_TEMPLATES = {
         features: { ..._allFeatures(false), projectStudio: true, rubricReview: true, portfolio: true },
         stages: ['practice', 'create', 'share'],
     },
+    // ติวแข่งขัน C++: เน้นฝึกโจทย์ผ่านด่านทักษะ — ไม่มี Learning Hub/stlite (เฉพาะ Python) และไม่มีขั้นสร้างผลงาน
+    cpp_contest: {
+        label: 'ติวแข่งเขียนโปรแกรม C++',
+        features: { ..._allFeatures(false), parsons: true, skillGate: true, explainBack: true, processAnalytics: true },
+        stages: ['practice'],
+    },
 };
 
 const isProtectedCourse = (course) =>
@@ -144,7 +150,7 @@ const studioWantsExplainBack = (course, assignment, gradeResult) =>
 const StudioCoursePanel = ({ course, onSaved }) => {
     const cur = course.studio || null;
     const [enabled, setEnabled] = React.useState(cur ? cur.enabled === true : false);
-    const [template, setTemplate] = React.useState(cur?.template || (course.language === 'python' ? 'w23207' : 'generic_python'));
+    const [template, setTemplate] = React.useState(cur?.template || (course.language === 'python' ? 'w23207' : course.language === 'cpp' ? 'cpp_contest' : 'generic_python'));
     const [features, setFeatures] = React.useState(cur?.features || STUDIO_TEMPLATES[template]?.features || {});
     const [saving, setSaving] = React.useState(false);
     const [msg, setMsg] = React.useState('');

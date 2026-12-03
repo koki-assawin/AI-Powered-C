@@ -84,6 +84,8 @@ const StudioStageCard = ({ course, userId }) => {
                 <div className="text-xs mt-3" style={{ color: '#5E35B1' }}>
                     {p.stage === 'share'
                         ? '🌏 ผลงานของทีมได้รับคัดเลือกขึ้นแกลเลอรีแล้ว — แบ่งปันนวัตกรรมให้เพื่อนและชุมชน'
+                        : p.createUnlocked && !hasFeature(course, 'projectStudio')
+                        ? '🎉 ผ่านด่านทักษะครบทุกด่านแล้ว — เก่งมาก! ฝึกโจทย์ระดับท้าทายต่อได้เลย'
                         : p.createUnlocked
                         ? '🎉 ผ่านด่านครบแล้ว — ปลดล็อกขั้น "สร้าง" กดปุ่ม เปิด Project Studio เพื่อสร้างนวัตกรรมกับทีม'
                         : (() => { const g = p.gates.find(x => x.gateId === p.nextGateId); if (!g) return '';

@@ -2,6 +2,14 @@
 
 รูปแบบ: รุ่น / วันที่ / สิ่งที่เพิ่ม / หลักการ PAAC+D ที่รองรับ / ปัญหาการเรียนรู้ที่แก้
 
+## v6.0.12 — 3 ธ.ค. 2569 — ชุด APCC Studio ภาษา C++ (template `cpp_contest`)
+
+- **template ใหม่ "ติวแข่งเขียนโปรแกรม C++"** ในหน้าแก้ไขรายวิชา (เลือกให้อัตโนมัติเมื่อรายวิชาเป็นภาษา C++): เปิด Parsons, ด่านทักษะ, Explain-Back, Studio Analytics — ไม่มี Learning Hub/stlite (เฉพาะ Python) และมีเฉพาะขั้น "ฝึก" — หลักการ P, A₁, C
+- **ชุดโจทย์ 28 ข้อ 8 หน่วย 129 test case** (`docs/import-samples/apcc_problems_cpp_contest.json`) เลือกได้ในหน้า "APCC Studio ชุดโจทย์": I/O และ long long, if-else, ลูป, อาร์เรย์/prefix sum, สตริง, ฟังก์ชัน/recursion, sort/map, binary search/greedy/DP — ทุกข้อมีคำใบ้ 4 ระดับ และ Parsons 3 ข้อ (`indentRequired: false` ใช้ย่อหน้าเดิมของโค้ดเป็นตัวช่วย)
+- **ด่านทักษะ 4 ด่าน**: พื้นฐาน+ตัดสินใจ / ลูป+อาร์เรย์ / สตริง+ฟังก์ชัน / STL+อัลกอริทึม
+- สร้างไฟล์ชุดโจทย์ด้วย `python tools/studio/build_cpp_pack.py --verify` — expected output มาจากเฉลยอ้างอิง Python ที่เขียนแยก แล้วตรวจเฉลย C++ ด้วย g++ ผ่านครบ 129/129
+- แถบด่านทักษะ: เมื่อผ่านครบทุกด่านในรายวิชาที่ไม่มี Project Studio จะแสดงข้อความแสดงความยินดีแทนการชวนเปิด Project Studio
+
 ## v6.0.0-studio — 13 พ.ย. 2569 — APCC Studio (AI-Powered Coding & Creation Coach)
 
 **สรุปรุ่น**

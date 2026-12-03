@@ -16,6 +16,7 @@ const _tmGuessTemplate = (problems) => {
     const c = (problems[0] && problems[0].course) || '';
     if (/23207/.test(c)) return 'w23207';
     if (/23103/.test(c)) return 'w23103_ch2';
+    if (problems[0] && problems[0].language === 'cpp') return 'cpp_contest';
     return 'generic_python';
 };
 

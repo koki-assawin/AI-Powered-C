@@ -64,6 +64,25 @@ const STUDIO_TEMPLATE_CONTENT = {
         rawScoreOverrides: {},
         skillByPlan: { 3: 'condition', 4: 'function' },
     },
+    // ติวแข่งขัน C++ — ชุดโจทย์สร้างจาก tools/studio/build_cpp_pack.py (เฉลยตรวจด้วย g++ ครบทุก test case)
+    cpp_contest: {
+        sourceTemplate: 'cpp_contest@1',
+        language: 'cpp',
+        plans: {
+            1: ['หน่วยที่ 1 พื้นฐาน C++ การรับ-แสดงผล และชนิดข้อมูล', 'ชุดฝึก 1 cin/cout, long long, setprecision'],
+            2: ['หน่วยที่ 2 การตัดสินใจ', 'ชุดฝึก 2 if-else และตัวดำเนินการตรรกะ'],
+            3: ['หน่วยที่ 3 การทำซ้ำ', 'ชุดฝึก 3 while, for และลูปซ้อน'],
+            4: ['หน่วยที่ 4 อาร์เรย์และผลรวมสะสม', 'ชุดฝึก 4 vector, อาร์เรย์นับ, prefix sum'],
+            5: ['หน่วยที่ 5 สตริง', 'ชุดฝึก 5 string, getline, stringstream'],
+            6: ['หน่วยที่ 6 ฟังก์ชันและการเรียกซ้ำ', 'ชุดฝึก 6 ฟังก์ชัน, recursion, memoization'],
+            7: ['หน่วยที่ 7 การเรียงลำดับและ STL', 'ชุดฝึก 7 sort, comparator, map'],
+            8: ['หน่วยที่ 8 อัลกอริทึมสำหรับการแข่งขัน', 'ชุดฝึก 8 binary search, greedy, DP'],
+        },
+        examGroups: {},
+        rawScoreOverrides: {},
+        minVisibleTests: 2,
+        skillByPlan: { 1: 'io', 2: 'condition', 3: 'loop', 4: 'array', 5: 'string', 6: 'function', 7: 'stl', 8: 'algorithm' },
+    },
 };
 
 // ค่าเริ่มต้นเมื่อไม่รู้จัก template
@@ -84,6 +103,7 @@ const STUDIO_LEVEL_MAP = {
 const STUDIO_SAMPLE_PACKS = [
     { file: 'docs/import-samples/apcc_problems_w23207.json',     templateId: 'w23207',     label: 'ว23207 นวัตกรรมดิจิทัล — 57 ข้อ' },
     { file: 'docs/import-samples/apcc_problems_w23103_ch2.json', templateId: 'w23103_ch2', label: 'ว23103 บทที่ 2 — 10 ข้อ' },
+    { file: 'docs/import-samples/apcc_problems_cpp_contest.json', templateId: 'cpp_contest', label: 'ติวแข่งขัน C++ — 28 ข้อ (8 หน่วย)' },
 ];
 
 window.STUDIO_TEMPLATE_CONTENT = STUDIO_TEMPLATE_CONTENT;
