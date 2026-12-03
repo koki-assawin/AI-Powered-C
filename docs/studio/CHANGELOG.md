@@ -8,6 +8,7 @@
 - **ชุดโจทย์ 28 ข้อ 8 หน่วย 129 test case** (`docs/import-samples/apcc_problems_cpp_contest.json`) เลือกได้ในหน้า "APCC Studio ชุดโจทย์": I/O และ long long, if-else, ลูป, อาร์เรย์/prefix sum, สตริง, ฟังก์ชัน/recursion, sort/map, binary search/greedy/DP — ทุกข้อมีคำใบ้ 4 ระดับ และ Parsons 3 ข้อ (`indentRequired: false` ใช้ย่อหน้าเดิมของโค้ดเป็นตัวช่วย)
 - **ด่านทักษะ 4 ด่าน**: พื้นฐาน+ตัดสินใจ / ลูป+อาร์เรย์ / สตริง+ฟังก์ชัน / STL+อัลกอริทึม
 - สร้างไฟล์ชุดโจทย์ด้วย `python tools/studio/build_cpp_pack.py --verify` — expected output มาจากเฉลยอ้างอิง Python ที่เขียนแยก แล้วตรวจเฉลย C++ ด้วย g++ ผ่านครบ 129/129
+- **Parsons**: รายการบรรทัดในคำอธิบายโจทย์สุ่มลำดับแบบคงที่ต่อโจทย์ (เดิมเรียงกลับด้านจากคำตอบ และบรรทัดหลอกอยู่ท้ายสุด จึงเดาได้) — มีผลกับโจทย์ที่นำเข้าใหม่
 - แถบด่านทักษะ: เมื่อผ่านครบทุกด่านในรายวิชาที่ไม่มี Project Studio จะแสดงข้อความแสดงความยินดีแทนการชวนเปิด Project Studio
 
 ## v6.0.0-studio — 13 พ.ย. 2569 — APCC Studio (AI-Powered Coding & Creation Coach)

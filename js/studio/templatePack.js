@@ -42,6 +42,22 @@ const tpValidateProblem = (p) => {
     return errs;
 };
 
+// สุ่มลำดับบรรทัดที่แสดงในคำอธิบายโจทย์แบบคงที่ต่อโจทย์ (seed จากรหัสโจทย์)
+// เดิมใช้ reverse() ทำให้นักเรียนอ่านย้อนกลับก็ได้คำตอบ — เลี่ยงผลที่ตรงกับคำตอบหรือกลับด้านพอดี
+const tpShuffleGiven = (items, seedStr) => {
+    let h = 2166136261;
+    for (const ch of String(seedStr || '')) h = Math.imul(h ^ ch.codePointAt(0), 16777619);
+    const rnd = () => { h = Math.imul(h ^ (h >>> 15), 2246822507) ^ Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
+    const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    let out = items.slice();
+    for (let attempt = 0; attempt < 20; attempt++) {
+        out = items.slice();
+        for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+        if (items.length < 3 || (!same(out, items) && !same(out, items.slice().reverse()))) break;
+    }
+    return out;
+};
+
 // โจทย์ Parsons: ใช้ฟิลด์ parsons ถ้ามี ไม่อย่างนั้นดึงบรรทัดจาก starter_code (บรรทัดคอมเมนต์ "# ...")
 // และใช้ solution เป็นลำดับ+การเยื้องที่ถูกต้อง
 const tpDeriveParsons = (p) => {
@@ -51,7 +67,7 @@ const tpDeriveParsons = (p) => {
             lines: p.parsons.lines.slice(),
             distractors: (p.parsons.distractors || []).slice(),
             indentRequired: p.parsons.indentRequired !== false,
-            given: [...p.parsons.lines].reverse().concat(p.parsons.distractors || []),
+            given: tpShuffleGiven(p.parsons.lines.concat(p.parsons.distractors || []), p.id),
         };
     }
     const sol = _tpNl(p.solution).split('\n').filter(l => l.trim() !== '').map(l => l.replace(/\s+$/, ''));
