@@ -40,6 +40,9 @@ const CodingWorkspace = () => {
 
     // AI Scaffolding state
     const [scaffoldHint, setScaffoldHint] = React.useState('');
+    const [hintFromTeacher, setHintFromTeacher] = React.useState(false);
+    const [formatNotes, setFormatNotes] = React.useState([]);   // สิ่งที่ปุ่ม Format แก้ให้ไม่ได้ (ปัญหาเชิงตรรกะ/ไวยากรณ์)
+    const [formatDone, setFormatDone] = React.useState(false);
     const [hintLoading, setHintLoading] = React.useState(false);
     const [hintLevel, setHintLevel] = React.useState(0); // 0=no hint yet, 1-4=level shown
     const [restoredNote, setRestoredNote] = React.useState('');   // แจ้งเมื่อกู้โค้ดจากการส่งครั้งล่าสุด
@@ -202,11 +205,12 @@ const CodingWorkspace = () => {
         if (!currentAssignment) return;
         const nextLevel = reanalyze === true ? Math.max(hintLevel, 1) : Math.min(hintLevel + 1, 4);
         setHintLevel(nextLevel);
-        // APCC Studio v6: คำใบ้ที่ครูอนุมัติ (hintLadder) มาก่อน AI — ไม่เรียก Gemini และไม่นับเป็น ai_hint
-        const ladderHint = reanalyze !== true && typeof studioLadderHint === 'function'
-            ? studioLadderHint(course, currentAssignment, nextLevel, userDoc?.id) : null;
-        if (ladderHint) { hintSourceRef.current = gradeResult; setScaffoldHint(ladderHint); return; }
-        if (typeof logUsageEvent === 'function') logUsageEvent(userDoc?.id, 'ai_hint', { courseId, assignmentId: currentAssignment.id, hintLevel: nextLevel, userType: userDoc?.role || 'student' });
+        // APCC Studio v6: คำใบ้ที่ครูเขียน (hintLadder) ใช้เป็น "แนวทาง" ให้ AI โยงเข้ากับโค้ดของนักเรียน
+        // (ยังบันทึกเป็น studio_ladder และไม่นับเป็น ai_hint เหมือนเดิม ถ้า AI ใช้ไม่ได้จะแสดงข้อความครู + คำใบ้จากระบบตรวจ)
+        const teacherHint = typeof studioLadderHint === 'function'
+            ? studioLadderHint(course, currentAssignment, nextLevel, reanalyze === true ? null : userDoc?.id, { raw: true }) : null;
+        setHintFromTeacher(!!teacherHint);
+        if (!teacherHint && typeof logUsageEvent === 'function') logUsageEvent(userDoc?.id, 'ai_hint', { courseId, assignmentId: currentAssignment.id, hintLevel: nextLevel, userType: userDoc?.role || 'student' });
         setHintLoading(true);
         setScaffoldHint('');
         hintSourceRef.current = gradeResult;
@@ -217,7 +221,7 @@ const CodingWorkspace = () => {
                 hint = await getSocraticHint(
                     userDoc?.id, currentAssignment.title, currentAssignment.description,
                     submittedCodeRef.current || code, selectedLanguage, nextLevel,
-                    gradeResult?.testResults || []
+                    gradeResult?.testResults || [], { teacherHint }
                 );
             } else {
                 const failedTests = (gradeResult?.testResults || []).filter(r => !r.passed);
@@ -267,6 +271,7 @@ const CodingWorkspace = () => {
     const selectAssignment = (assign) => {
         setCurrentAssignment(assign);
         setGradeResult(null);
+        setFormatDone(false); setFormatNotes([]);
         setSampleResults(null);
         setAiResult(null);
         setScaffoldHint('');
@@ -1020,7 +1025,14 @@ const CodingWorkspace = () => {
                                             : { background: '#F3F4F6', color: '#374151' }}
                                     >{LANGUAGES[lang].icon} {LANGUAGES[lang].name}</button>
                                 ))}
-                                <button onClick={() => setCode(formatCCode(code, selectedLanguage))}
+                                <button onClick={() => {
+                                        if (typeof formatCodeDetailed !== 'function') { setCode(formatCCode(code, selectedLanguage)); return; }
+                                        const r = formatCodeDetailed(code, selectedLanguage);
+                                        setCode(r.code);
+                                        setFormatNotes(isExamMode ? [] : r.notes);
+                                        setFormatDone(true);
+                                    }}
+                                    title="จัดย่อหน้าและเว้นวรรคให้อ่านง่าย (Shift+Alt+F) — ไม่เปลี่ยนการทำงานของโค้ด"
                                     className="px-3 py-1.5 bg-gray-100 text-gray-600 rounded-lg text-sm hover:bg-gray-200 transition-colors"
                                     style={{ border: '1px solid #E0E0E0' }}>✨ Format</button>
                                 <label className="px-3 py-1.5 bg-gray-100 text-gray-600 rounded-lg text-sm hover:bg-gray-200 cursor-pointer transition-colors"
@@ -1116,6 +1128,19 @@ const CodingWorkspace = () => {
                                     style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #6ee7b7' }}>
                                     ☁️ {restoredNote}
                                 </span>
+                            )}
+                            {formatDone && (
+                                <div className="text-xs px-2 py-1 rounded w-full"
+                                    style={formatNotes.length
+                                        ? { background: '#fffbeb', color: '#92400e', border: '1px solid #fcd34d' }
+                                        : { background: '#ecfdf5', color: '#047857', border: '1px solid #6ee7b7' }}>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span>✨ จัดรูปแบบโค้ดแล้ว{formatNotes.length ? ` · พบ ${formatNotes.length} จุดที่ Format แก้ให้ไม่ได้ ต้องตรวจเอง:` : ' ไม่พบปัญหาที่ตรวจได้จากรูปแบบโค้ด'}</span>
+                                        <button onClick={() => { setFormatDone(false); setFormatNotes([]); }}
+                                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit' }}>✕</button>
+                                    </div>
+                                    {formatNotes.slice(0, 5).map((n, i) => <div key={i} style={{ marginTop: 2 }}>⚠️ {n.text}</div>)}
+                                </div>
                             )}
                             {/* Reset code to starter */}
                             {!isExamMode && (
@@ -1615,7 +1640,17 @@ const CodingWorkspace = () => {
                                                                     </button>
                                                                 )}
                                                             </div>
-                                                            <p className="text-sm text-gray-700 whitespace-pre-line leading-relaxed">{scaffoldHint}</p>
+                                                            {hintFromTeacher && (
+                                                                <div className="text-xs mb-2" style={{ color: '#9d174d' }}>👩‍🏫 อิงแนวทางคำใบ้ของครู + วิเคราะห์จากโค้ดของคุณ</div>
+                                                            )}
+                                                            <div className="text-sm text-gray-700 leading-relaxed">
+                                                                {scaffoldHint.split('\n').map((ln, i) => {
+                                                                    const isHead = /^(🔎|🤔|✏️|📋|🧩|💥|🔍|👩‍🏫)/u.test(ln.trim());
+                                                                    return ln.trim()
+                                                                        ? <div key={i} className="whitespace-pre-wrap" style={isHead ? { fontWeight: 700, color: '#9d174d', marginTop: i ? 6 : 0 } : undefined}>{ln}</div>
+                                                                        : <div key={i} style={{ height: 6 }} />;
+                                                                })}
+                                                            </div>
                                                         </div>
                                                     )}
                                                 </div>

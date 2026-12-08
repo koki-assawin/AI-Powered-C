@@ -112,7 +112,8 @@ const logStudioEvent = (type, courseId, data = {}) => {
 // ใช้คำใบ้ที่ครูเขียนและอนุมัติแล้ว (assignment.hintLadder) ก่อนเรียก AI
 // คืนข้อความคำใบ้ หรือ null ถ้าไม่ใช่กรณีของ Studio (ให้ CodingWorkspace ใช้ AI ตามเดิม)
 // ไม่เรียก Gemini จึงไม่กินโควตา และใช้ได้แม้โควตาหมด (ข้อ 7.6)
-const studioLadderHint = (course, assignment, level, uid) => {
+// opts.raw: คืนเฉพาะข้อความครู (ไม่มีหัว/ท้าย) เพื่อส่งต่อให้ AI ใช้เป็นแนวทางคำใบ้ที่อิงโค้ดนักเรียน
+const studioLadderHint = (course, assignment, level, uid, opts) => {
     if (!isStudio(course) || !assignment || assignment.assignmentType === 'exam') return null;
     const ladder = Array.isArray(assignment.hintLadder) ? assignment.hintLadder.filter(h => (h || '').trim()) : [];
     const max = Math.min(ladder.length, (course.studio.hintPolicy && course.studio.hintPolicy.maxLevelDefault) || 4);
@@ -128,6 +129,7 @@ const studioLadderHint = (course, assignment, level, uid) => {
         }).catch(err => console.warn('[studio] ladder log failed', err.message));
         logStudioEvent('ladder_hint', course.id, { assignmentId: assignment.id, level });
     }
+    if (opts && opts.raw) return hint;
     const tail = level >= max
         ? '\n\n— นี่คือคำใบ้ระดับสุดท้ายจากครู ถ้ายังติด ลองแก้โค้ดแล้วส่งอีกครั้ง จากนั้นกด 🔄 วิเคราะห์โค้ดที่ส่งล่าสุด ให้ AI ช่วยดูโค้ดของคุณ'
         : '';

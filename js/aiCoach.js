@@ -50,8 +50,28 @@ async function getMindsetCoach(uid, assignmentTitle, failCount) {
 // findings in their code. Gemini phrases the Socratic hint around that diagnosis; if
 // Gemini is unavailable (e.g. rate-limited with a whole class asking at once), the
 // local engine's problem-specific hint is used instead of a generic canned message.
-async function getSocraticHint(uid, assignmentTitle, assignmentDescription, code, language, hintLevel, testResults) {
+// Drop anything that looks like a ready-to-paste fix: fenced code blocks and runs of 2+ code lines.
+function _stripSolutionCode(text, language) {
+    let removed = false;
+    let t = (text || '').replace(/```[\s\S]*?```/g, () => { removed = true; return ''; });
+    const codeLine = language === 'python'
+        ? /^\s*(if |elif |else\s*:|for |while |def |print\(|return\b|[A-Za-z_]\w*\s*=\s*[^=])/
+        : /^\s*(if\s*\(|else\b|for\s*\(|while\s*\(|printf\s*\(|cout\s*<<|System\.out|return\b|[A-Za-z_]\w*\s*=\s*[^=].*;\s*$|[{}]\s*$)/;
+    const lines = t.split('\n');
+    const keep = [];
+    for (let i = 0; i < lines.length; i++) {
+        let j = i;
+        while (j < lines.length && codeLine.test(lines[j]) && !/[฀-๿]/.test(lines[j])) j++;
+        if (j - i >= 2) { removed = true; i = j - 1; continue; }
+        keep.push(lines[i]);
+    }
+    t = keep.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    return { text: t, removed };
+}
+
+async function getSocraticHint(uid, assignmentTitle, assignmentDescription, code, language, hintLevel, testResults, opts) {
     const level = Math.min(Math.max(hintLevel || 1, 1), 4);
+    const teacherHint = (opts && opts.teacherHint || '').trim();
     const diagnosis = typeof diagnoseFailure === 'function' ? diagnoseFailure(code, language, testResults) : null;
     const localHint = typeof buildLocalHint === 'function'
         ? buildLocalHint(level, diagnosis, { code, language, title: assignmentTitle })
@@ -69,7 +89,11 @@ async function getSocraticHint(uid, assignmentTitle, assignmentDescription, code
         ? describeDiagnosisForPrompt(diagnosis, code, language)
         : 'ไม่มีข้อมูลการตรวจ';
 
-    const prompt = `คุณคือ Socratic Coach สอนเขียนโปรแกรมภาษา ${language} ให้นักเรียน ม.4 ตามหลัก Zone of Proximal Development (ช่วยพอดีระดับที่ติดขัด ไม่เฉลย)
+    const teacherBlock = teacherHint
+        ? `\nแนวทางคำใบ้ระดับนี้ที่ครูเตรียมไว้ (ใช้เป็น "ทิศทาง" ของคำใบ้ แต่ต้องโยงเข้ากับโค้ดของนักเรียนคนนี้ และห้ามคัดลอกโค้ดหรือคำตอบจากแนวทางนี้ไปให้นักเรียน):\n"""${teacherHint.slice(0, 600)}"""\n`
+        : '';
+
+    const prompt = `คุณคือครูผู้ช่วยสอนเขียนโปรแกรมภาษา ${language} ให้นักเรียน ม.3–ม.4 ตามหลัก Zone of Proximal Development (ช่วยพอดีระดับที่ติดขัด ไม่เฉลย)
 
 โจทย์: "${assignmentTitle}"
 รายละเอียดโจทย์: ${(assignmentDescription || '').slice(0, 700)}
@@ -81,18 +105,27 @@ ${numbered}
 
 ผลการตรวจอัตโนมัติจากระบบ (ข้อเท็จจริงที่ตรวจแล้ว ใช้เป็นหลักในการใบ้):
 ${diagText}
-
+${teacherBlock}
 ${levels[level]}
 
+ตอบเป็น 3 ส่วนตามหัวข้อนี้ (ขึ้นต้นแต่ละส่วนด้วยอีโมจิตามนี้ ไม่ต้องใช้ markdown ตัวหนา):
+🔎 สิ่งที่เห็นในโค้ดของคุณ: ชี้หมายเลขบรรทัดจริงในโค้ดของนักเรียนที่เกี่ยวข้อง และบอกว่าโปรแกรมทำอะไรอยู่ตอนนี้ (1-2 ประโยค)
+🤔 ทำไมถึงยังไม่ผ่าน: อธิบายด้วยภาษาง่าย ๆ ตามระดับคำใบ้ข้างบน อาจยกตัวอย่างค่าทดลองให้นักเรียนลองไล่เอง (2-3 ประโยค)
+✏️ ลองทำแบบนี้: บอกสิ่งที่นักเรียนควรลองทำ/ลองตรวจเป็นข้อ ๆ 1-3 ข้อ โดยไม่บอกโค้ดที่ถูก
+
 กฎ:
-- ต้องอ้างถึงจุดผิดพลาดที่ระบบตรวจพบข้างต้นของโจทย์ข้อนี้โดยเฉพาะ ห้ามให้คำแนะนำกว้างๆ ที่ใช้ได้กับทุกโจทย์
+- ต้องอ้างถึงจุดผิดพลาดที่ระบบตรวจพบข้างต้นของโจทย์ข้อนี้โดยเฉพาะ ห้ามให้คำแนะนำกว้างๆ ที่ใช้ได้กับทุกโจทย์ ถ้ามีหลายจุด ให้เริ่มจากจุดที่ทำให้โปรแกรมทำงานไม่ได้ก่อน แล้วค่อยเอ่ยถึงจุดอื่นสั้น ๆ
+- ห้ามเฉลยเด็ดขาด: ห้ามเขียนโค้ดบรรทัดที่แก้แล้ว ห้ามเขียนโค้ดทั้งโปรแกรม${level < 4 ? ' และห้ามบอกเครื่องหมาย/ค่าตัวเลข/คำสั่งที่ถูกต้องตรง ๆ ให้ใช้คำถามหรือตัวอย่างนอกโจทย์แทน' : ''}
 - ถ้าเป็นเคสซ่อน ห้ามเปิดเผย input หรือผลลัพธ์ที่ถูกต้องทั้งหมดของเคสนั้น
-- ห้ามเขียนโค้ดที่แก้เสร็จแล้ว
 - ถ้าจะเอ่ยชื่อระบบคำใบ้ ให้เรียกว่า "AI Scaffolding (คำใบ้)" เท่านั้น ห้ามเรียกตัวเองว่า Socratic Coach
-- ตอบเป็นภาษาไทย กระชับ ไม่เกิน 150 คำ ใช้ emoji ได้ 1-2 ตัว`;
+- ตอบเป็นภาษาไทยที่นักเรียนอ่านเข้าใจง่าย ไม่เกิน 200 คำ ใช้ emoji เฉพาะหัวข้อ`;
 
     try {
         let response = (await callGeminiApi(prompt)).trim();
+        const cleaned = _stripSolutionCode(response, language);
+        response = cleaned.text;
+        if (!response) throw new Error('empty hint after removing solution code');
+        if (cleaned.removed && localHint && !diagnosis) response = `${response}\n\n${localHint}`;
         if (diagnosis && localHint) {
             if (level === 4) {
                 // Guarantee a precise pointer even if the AI phrasing stays general
@@ -103,10 +136,12 @@ ${levels[level]}
             }
         }
         await _logCoachInteraction(uid, 'socratic', `hint_level_${level}`, assignmentTitle,
-            `title: ${assignmentTitle}, level: ${level}, diag: ${diagnosis ? diagnosis.category : 'none'}`, response);
+            `title: ${assignmentTitle}, level: ${level}, diag: ${diagnosis ? diagnosis.category : 'none'}${teacherHint ? ', teacher: yes' : ''}`, response);
         return response;
     } catch (err) {
-        const fallback = localHint || '💡 ลองส่งงานใหม่อีกครั้ง ระบบจะวิเคราะห์ผลการทดสอบเพื่อให้ AI Scaffolding (คำใบ้) ที่ตรงจุด';
+        // The teacher's level-4 text can be close to the answer, so it is only shown as-is for levels 1-3
+        const teacherTxt = teacherHint && level < 4 ? `👩‍🏫 แนวทางจากครู: ${teacherHint}\n\n` : '';
+        const fallback = teacherTxt + (localHint || '💡 ลองส่งงานใหม่อีกครั้ง ระบบจะวิเคราะห์ผลการทดสอบเพื่อให้ AI Scaffolding (คำใบ้) ที่ตรงจุด');
         await _logCoachInteraction(uid, 'socratic', `hint_level_${level}_local`, assignmentTitle,
             `title: ${assignmentTitle}, level: ${level}, diag: ${diagnosis ? diagnosis.category : 'none'}, ai_error: ${err.message}`, fallback);
         return fallback;

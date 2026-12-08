@@ -122,14 +122,185 @@ function _codeHint(editor, options) {
     };
 }
 
-// ── C/C++/Java code formatter ────────────────────────────────────────────────
+// ── Code formatter (Format button / Shift+Alt+F) ─────────────────────────────
+// Only changes whitespace (spacing + indentation). Text inside strings and comments is never touched.
+// formatCodeDetailed → { code, notes }: notes = things Format cannot fix because they are logic/syntax
+// mistakes (e.g. "elif:" with no condition), shown to the student next to the button.
+function formatCodeDetailed(code, language) {
+    if (!code || !code.trim()) return { code, notes: [] };
+    const res = language === 'python' ? _formatPython(code) : { code: _formatCLike(code, language), notes: [] };
+    const fixed = new Set(res.notes.map(n => n.line));
+    const extra = typeof staticCodeNotes === 'function'
+        ? staticCodeNotes(res.code, language).filter(n => n.kind !== 'py_mixed_indent' && !fixed.has(n.line)) : [];
+    const notes = [...res.notes, ...extra].sort((a, b) => a.line - b.line);
+    return { code: res.code, notes };
+}
+
 function formatCCode(code, language) {
-    if (!code || !code.trim()) return code;
-    if (language === 'python') {
-        // Python: only normalize tabs → 4 spaces (don't touch indentation structure)
-        return code.replace(/\r\n|\r/g, '\n').replace(/\t/g, '    ');
+    return formatCodeDetailed(code, language).code;
+}
+
+// ── Python ───────────────────────────────────────────────────────────────────
+const _PY_KW_BEFORE_PAREN = new Set(['if', 'elif', 'while', 'for', 'in', 'and', 'or', 'not', 'return', 'yield',
+    'assert', 'del', 'is', 'lambda', 'with', 'as', 'except', 'raise', 'from', 'import', 'else']);
+const _PY_SPACED_OPS = ['**=', '//=', '>>=', '<<=', '==', '!=', '>=', '<=', '+=', '-=', '*=', '/=', '%=', '->', ':='];
+const _PY_RAW_OPS = ['**', '//', '>>', '<<'];
+
+// Formats the code part of one logical-line start. st = { depth, tq } carried across lines.
+function _pyFormatLine(s, st) {
+    let out = '';
+    let i = 0;
+    let codeEnd = null;            // out length before an inline comment
+    const isWord = (c) => /[A-Za-z0-9_]/.test(c || '');
+    const skipSpaces = () => { while (s[i] === ' ' || s[i] === '\t') i++; };
+    while (i < s.length) {
+        const c = s[i];
+        // strings (prefix letters were already copied as identifier chars)
+        if (c === '"' || c === "'") {
+            const triple = s.substr(i, 3) === c.repeat(3);
+            const delim = triple ? c.repeat(3) : c;
+            let j = i + delim.length;
+            let closed = false;
+            while (j < s.length) {
+                if (s[j] === '\\') { j += 2; continue; }
+                if (s.substr(j, delim.length) === delim) { j += delim.length; closed = true; break; }
+                j++;
+            }
+            out += s.slice(i, Math.min(j, s.length));
+            if (!closed && triple) st.tq = delim;
+            i = j;
+            continue;
+        }
+        if (c === '#') {
+            codeEnd = out.trimEnd().length;
+            const body = s.slice(i + 1);
+            const prefix = out.trim() ? out.trimEnd() + '  ' : out;
+            out = prefix + '#' + (body && !/^[ !#:]/.test(body) ? ' ' : '') + body.trimEnd();
+            break;
+        }
+        if (c === ' ' || c === '\t') {
+            skipSpaces();
+            if (out && !out.endsWith(' ') && i < s.length) out += ' ';
+            continue;
+        }
+        if ('([{'.includes(c)) {
+            if (c === '(' && out.endsWith(' ')) {
+                const w = (out.trimEnd().match(/([A-Za-z_]\w*)$/) || [])[1];
+                if (w && !_PY_KW_BEFORE_PAREN.has(w)) out = out.trimEnd();
+            }
+            st.depth++; out += c; i++; skipSpaces(); continue;
+        }
+        if (')]}'.includes(c)) { st.depth = Math.max(0, st.depth - 1); out = out.trimEnd() + c; i++; continue; }
+        if (c === ',') {
+            out = out.trimEnd() + ',';
+            i++; skipSpaces();
+            if (i < s.length && !')]}'.includes(s[i]) && s[i] !== '#') out += ' ';
+            continue;
+        }
+        const sp = _PY_SPACED_OPS.find(op => s.startsWith(op, i));
+        if (sp) {
+            out = out.trimEnd() + ' ' + sp + ' ';
+            i += sp.length; skipSpaces(); continue;
+        }
+        const raw = _PY_RAW_OPS.find(op => s.startsWith(op, i));
+        if (raw) { out += raw; i += raw.length; continue; }
+        if (c === '=') {
+            // keyword argument / default value inside brackets: no spaces (end="", sep="")
+            if (st.depth > 0) out = out.trimEnd() + '=';
+            else out = out.trimEnd() + ' = ';
+            i++; skipSpaces(); continue;
+        }
+        if (c === '<' || c === '>') {
+            out = out.trimEnd() + ' ' + c + ' ';
+            i++; skipSpaces(); continue;
+        }
+        if (c === ':' && st.depth === 0) {
+            out = out.trimEnd() + ':';
+            i++; skipSpaces();
+            if (i < s.length && s[i] !== '#') out += ' ';
+            continue;
+        }
+        out += c;
+        i++;
     }
-    return _formatCLike(code);
+    out = out.trimEnd();
+    const codePart = (codeEnd != null ? out.slice(0, codeEnd) : out).trimEnd();
+    return { text: out, endsColon: st.depth === 0 && !st.tq && codePart.endsWith(':'), cont: codePart.endsWith('\\') };
+}
+
+function _formatPython(code) {
+    const lines = code.replace(/\r\n|\r/g, '\n').split('\n');
+    const out = [];
+    const notes = [];
+    const st = { depth: 0, tq: null };
+    const stack = [0];              // original indent widths of open blocks
+    let expectIndent = false;       // previous logical line ended with ':'
+    let continuation = false;       // inside brackets or after a trailing backslash
+    let blanks = 0;
+    const widthOf = (ws) => ws.replace(/\t/g, '    ').length;
+
+    lines.forEach((line, idx) => {
+        const no = idx + 1;
+        // inside an unclosed triple-quoted string: copy as-is
+        if (st.tq) {
+            const k = line.indexOf(st.tq);
+            if (k >= 0) st.tq = null;
+            out.push(line.replace(/\s+$/, ''));
+            return;
+        }
+        if (!line.trim()) {
+            if (continuation) { out.push(''); return; }
+            blanks++;
+            if (blanks <= 2) out.push('');
+            return;
+        }
+        blanks = 0;
+        if (continuation) {
+            // keep the student's alignment for wrapped lines, but format the code in them
+            const lead = line.match(/^[ \t]*/)[0].replace(/\t/g, '    ');
+            const r = _pyFormatLine(line.trim(), st);
+            out.push(lead + r.text);
+            continuation = st.depth > 0 || r.cont;
+            if (!continuation) expectIndent = r.endsColon;
+            return;
+        }
+
+        const w = widthOf(line.match(/^[ \t]*/)[0]);
+        const content = line.trim();
+        const isClause = /^(elif|else|except|finally)\b/.test(content);
+        let level;
+        if (expectIndent && w > stack[stack.length - 1]) {
+            stack.push(w);
+            level = stack.length - 1;
+        } else if (expectIndent && !isClause) {
+            // body of an if/for/def that was not indented — indent this one line and tell the student
+            level = stack.length;
+            notes.push({ line: no, kind: 'fmt_indent', text: `บรรทัด ${no}: ย่อหน้าเข้าไปใต้บรรทัดที่จบด้วย : ให้แล้ว — ตรวจว่าบรรทัดถัดไปควรอยู่ในบล็อกเดียวกันด้วยหรือไม่` });
+        } else {
+            const top = stack[stack.length - 1];
+            if (w > top) {
+                notes.push({ line: no, kind: 'fmt_indent', text: `บรรทัด ${no}: ย่อหน้าเกินมาโดยไม่มีบรรทัดที่จบด้วย : ด้านบน — ปรับให้ตรงกับบรรทัดก่อนหน้าแล้ว ตรวจว่าตั้งใจให้อยู่ในบล็อกไหน` });
+            } else if (w < top) {
+                let popped = top;
+                while (stack.length > 1 && stack[stack.length - 1] > w) popped = stack.pop();
+                const now = stack[stack.length - 1];
+                if (now !== w) {
+                    // dedent to a width that never opened a block: snap to the nearer level
+                    if (popped - w < w - now) stack.push(popped);
+                    notes.push({ line: no, kind: 'fmt_indent', text: `บรรทัด ${no}: ระยะย่อหน้าไม่ตรงกับบล็อกใดเลย — ปรับให้ตรงกับระดับที่ใกล้ที่สุดแล้ว ตรวจว่าบรรทัดนี้ควรอยู่ในบล็อกไหน` });
+                }
+            }
+            level = stack.length - 1;
+        }
+        const r = _pyFormatLine(content, st);
+        out.push('    '.repeat(level) + r.text);
+        continuation = st.depth > 0 || r.cont;
+        expectIndent = continuation ? false : r.endsColon;
+        if (continuation && r.endsColon) expectIndent = true;
+    });
+
+    while (out.length && out[out.length - 1] === '') out.pop();
+    return { code: out.join('\n'), notes };
 }
 
 function _countBraces(line) {
@@ -149,39 +320,139 @@ function _countBraces(line) {
     return { opens, closes };
 }
 
-function _formatCLike(code) {
+const _C_SPACED_OPS = ['<<=', '>>=', '==', '!=', '>=', '<=', '&&', '||', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^='];
+const _C_RAW_OPS = ['->', '++', '--', '::'];
+const _C_KW_PAREN = new Set(['if', 'for', 'while', 'switch', 'catch', 'return']);
+
+// Spacing for one C/C++/Java line. Strings, chars and comments are copied untouched.
+// st.inBlock carries an open /* comment */ across lines.
+function _cFormatLine(s, lang, st) {
+    let out = '';
+    let i = 0;
+    let depth = 0;
+    const generic = lang !== 'c';                    // C++ templates / Java generics: < > may be brackets
+    let genericOpen = 0;
+    const stmt = () => out.slice(out.lastIndexOf(';') + 1);
+    // '<' is a comparison when inside ( ) and not right after a type name like vector / List / Map
+    const isCompare = () => {
+        if (!generic) return true;
+        if (depth === 0) return false;
+        const w = (out.trimEnd().match(/([A-Za-z_]\w*)$/) || [])[1] || '';
+        return !(/^[A-Z]/.test(w) || /^(vector|map|set|pair|queue|stack|deque|list|array|priority_queue|unordered_map|unordered_set|multiset|multimap|tuple|function|static_cast|make_pair)$/.test(w));
+    };
+    const skip = () => { while (s[i] === ' ' || s[i] === '\t') i++; };
+    while (i < s.length) {
+        const c = s[i];
+        if (st.inBlock) {
+            const k = s.indexOf('*/', i);
+            if (k < 0) { out += s.slice(i); i = s.length; break; }
+            out += s.slice(i, k + 2); i = k + 2; st.inBlock = false; continue;
+        }
+        if (c === '/' && s[i + 1] === '/') { out = (out.trim() ? out.trimEnd() + ' ' : out) + s.slice(i).trimEnd(); break; }
+        if (c === '/' && s[i + 1] === '*') { st.inBlock = true; out += '/*'; i += 2; continue; }
+        if (c === '"' || c === "'") {
+            let j = i + 1;
+            while (j < s.length && s[j] !== c) { if (s[j] === '\\') j++; j++; }
+            out += s.slice(i, j + 1); i = j + 1; continue;
+        }
+        if (c === ' ' || c === '\t') { skip(); if (out && !out.endsWith(' ') && i < s.length) out += ' '; continue; }
+        if (c === '(') {
+            const w = (out.trimEnd().match(/([A-Za-z_]\w*)$/) || [])[1];
+            if (w && _C_KW_PAREN.has(w)) out = out.trimEnd() + ' ';
+            else if (w) out = out.trimEnd();
+            depth++; out += c; i++; skip(); continue;
+        }
+        if (c === ')' || c === ']') { depth = Math.max(0, depth - 1); out = out.trimEnd() + c; i++; continue; }
+        if (c === '[') { depth++; out += c; i++; continue; }
+        if (c === '{') {
+            if (out && !/[\s([{=]$/.test(out)) out += ' ';
+            out += c; i++; continue;
+        }
+        if (c === '}') { out += c; i++; skip(); if (i < s.length && /[A-Za-z_]/.test(s[i])) out += ' '; continue; }
+        if (c === ',' || (c === ';' && depth > 0)) {
+            out = out.trimEnd() + c; i++; skip();
+            if (i < s.length && !')]}'.includes(s[i]) && s[i] !== ';') out += ' ';
+            continue;
+        }
+        if (c === ';') {
+            out = out.trimEnd() + c; i++; skip();
+            if (i < s.length && !s.startsWith('//', i) && s[i] !== '}') out += ' ';
+            continue;
+        }
+        const raw = _C_RAW_OPS.find(op => s.startsWith(op, i));
+        if (raw) { out += raw; i += raw.length; continue; }
+        if (s[i + 2] !== '=' && ((s.startsWith('<<', i) && (lang === 'c' || /\b(cout|cerr|clog)\b/.test(stmt())))
+            || (s.startsWith('>>', i) && genericOpen === 0 && (lang === 'c' || /\bcin\b/.test(stmt()))))) {
+            out = out.trimEnd() + ' ' + s.substr(i, 2) + ' '; i += 2; skip(); continue;
+        }
+        if (generic && genericOpen > 0 && c === '>') { out = out.trimEnd() + c; genericOpen--; i++; continue; }
+        const sp = _C_SPACED_OPS.find(op => s.startsWith(op, i));
+        if (sp) { out = out.trimEnd() + ' ' + sp + ' '; i += sp.length; skip(); continue; }
+        if (c === '<' || c === '>') {
+            if (isCompare()) { out = out.trimEnd() + ' ' + c + ' '; i++; skip(); continue; }
+            if (c === '<') genericOpen++;
+            out = out.trimEnd() + c; i++; continue;
+        }
+        if (c === '=') { out = out.trimEnd() + ' = '; i++; skip(); continue; }
+        out += c; i++;
+    }
+    return out.trimEnd();
+}
+
+function _formatCLike(code, language) {
     const IND = '    ';
-    code = code.replace(/\r\n|\r/g, '\n');
+    const lang = language || 'c';
+    const src = code.replace(/\r\n|\r/g, '\n').split('\n').map(l => l.trim());
 
-    // Light operator/keyword spacing (safe subset only)
-    code = code.replace(/\b(if|else if|for|while|switch)\s*\(/g, '$1 (');
-    code = code.replace(/,(?=[^\s\n])/g, ', ');
+    // "}" alone followed by "else ..." → "} else ..."
+    const lines = [];
+    for (let k = 0; k < src.length; k++) {
+        const nextIdx = src.findIndex((l, j) => j > k && l);
+        if (src[k] === '}' && nextIdx > 0 && /^else\b/.test(src[nextIdx]) && src.slice(k + 1, nextIdx).every(l => !l)) {
+            lines.push('} ' + src[nextIdx]); k = nextIdx; continue;
+        }
+        lines.push(src[k]);
+    }
 
-    const lines = code.split('\n').map(l => l.trim());
     const out = [];
-    let indent = 0;
+    const st = { inBlock: false };
+    const frames = [];      // one per open brace: { isSwitch, inCase }
+    let pendingSwitch = false;
 
     for (let li = 0; li < lines.length; li++) {
-        const raw = lines[li];
+        const startsInComment = st.inBlock;
+        const rawTrim = lines[li];
 
         // Max 1 consecutive blank line
-        if (!raw) {
+        if (!rawTrim) {
             if (out.length && out[out.length - 1] === '') continue;
             out.push('');
             continue;
         }
 
-        const { opens, closes } = _countBraces(raw);
+        // Preprocessor directives stay at column 0 and are not re-spaced
+        if (!startsInComment && rawTrim[0] === '#') { out.push(rawTrim); continue; }
 
-        // Lines starting with } print at one level lower
-        const startsClose = raw[0] === '}';
-        const eff = startsClose ? Math.max(0, indent - 1) : indent;
+        const raw = startsInComment ? rawTrim : _cFormatLine(rawTrim, lang, st);
+        if (startsInComment && rawTrim.includes('*/')) st.inBlock = false;
+        const { opens, closes } = startsInComment ? { opens: 0, closes: 0 } : _countBraces(raw.replace(/\/\*.*?(\*\/|$)/g, ''));
 
-        // Preprocessor directives stay at column 0
-        if (raw[0] === '#') out.push(raw);
-        else out.push(IND.repeat(eff) + raw);
+        const isLabel = /^(case\b[^:]*|default\s*):/.test(raw);
+        const leadingCloses = (raw.match(/^\}+/) || [''])[0].length;
+        // indent = open braces + 1 for every enclosing switch currently inside a case body
+        const level = (fs) => fs.length + fs.filter(f => f.isSwitch && f.inCase).length;
+        let effFrames = frames.slice(0, Math.max(0, frames.length - leadingCloses));
+        if (isLabel && effFrames.length && effFrames[effFrames.length - 1].isSwitch) {
+            effFrames[effFrames.length - 1].inCase = false;
+        }
+        out.push(IND.repeat(level(effFrames)) + raw);
+        if (isLabel && effFrames.length && effFrames[effFrames.length - 1].isSwitch) effFrames[effFrames.length - 1].inCase = true;
 
-        indent = Math.max(0, indent + opens - closes);
+        if (/\bswitch\s*\(/.test(raw)) pendingSwitch = true;
+        // leading "}" close first, then braces opened on this line, then the rest closes (e.g. "{1, 2}")
+        for (let k = 0; k < leadingCloses; k++) frames.pop();
+        for (let k = 0; k < opens; k++) { frames.push({ isSwitch: pendingSwitch, inCase: false }); pendingSwitch = false; }
+        for (let k = 0; k < closes - leadingCloses; k++) frames.pop();
     }
 
     return out.join('\n').trimEnd();
@@ -189,6 +460,25 @@ function _formatCLike(code) {
 
 // Expose globally so CodingWorkspace Format button can call it
 window.formatCCode = formatCCode;
+window.formatCodeDetailed = formatCodeDetailed;
+
+// closebrackets does not pair a quote typed right after a letter, so f" r" b" (Python) and L" u8" (C/C++)
+// got no closing quote. Pair it ourselves when the letters before the cursor are exactly a string prefix.
+const _PY_STR_PREFIX = /(?:^|[^\w])(f|r|b|u|fr|rf|br|rb)$/i;
+const _C_STR_PREFIX = /(?:^|[^\w])(L|u|U|u8|R|LR|uR|UR|u8R)$/;
+function _pairPrefixedQuote(ed, q, lang) {
+    if (ed.somethingSelected() || ed.getOption('readOnly')) return CodeMirror.Pass;
+    const cur = ed.getCursor();
+    const line = ed.getLine(cur.line);
+    const before = line.slice(0, cur.ch), after = line.slice(cur.ch);
+    const re = lang === 'python' ? _PY_STR_PREFIX : (q === '"' ? _C_STR_PREFIX : null);
+    if (!re || !re.test(before) || /^[\w]/.test(after)) return CodeMirror.Pass;
+    // count quotes on the line before the prefix — inside an open string, let the default handle it
+    const prior = before.replace(/\\./g, '').split(q).length - 1;
+    if (prior % 2 === 1) return CodeMirror.Pass;
+    ed.replaceSelection(q + q);
+    ed.setCursor({ line: cur.line, ch: cur.ch + 1 });
+}
 
 // Inject Loop Tracer highlight CSS once
 if (!document.getElementById('cm-trace-style')) {
@@ -255,6 +545,10 @@ const CodeEditor = ({ value, onChange, language, placeholder, minHeight = '400px
                     ? ed.indentSelection('add')
                     : ed.replaceSelection('    ', 'end'),
                 'Shift-Tab': (ed) => ed.indentSelection('subtract'),
+
+                // f"..." / r'...' / L"..." — close the quote like a normal string
+                "'\"'": (ed) => _pairPrefixedQuote(ed, '"', langRef.current),
+                "'''": (ed) => _pairPrefixedQuote(ed, "'", langRef.current),
 
                 // Toggle comment — Ctrl+/
                 'Ctrl-/': (ed) => ed.execCommand('toggleComment'),
