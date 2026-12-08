@@ -801,8 +801,8 @@ function buildLocalHint(level, d, ctx) {
         const checks = issues.length ? `\n\n🔎 บรรทัดที่ควรตรวจตามขั้นตอนข้างบน: ${[...new Set(rawIssues.map(x => x.line))].slice(0, 4).join(', ')}` : '';
         return `${summary}\n\n${cat.s}${checks}`;
     }
-    const extraIssues = issues.filter(x => !cat.e.includes(x.e)).map(x => `⚠️ ${x.e}`).join('\n');
-    return `${summary}\n\n${cat.e}${extraIssues ? `\n\n🔎 จุดอื่นในโค้ดที่ควรตรวจ:\n${extraIssues}` : ''}\n\n✏️ ระบบชี้ตำแหน่งและสาเหตุให้แล้ว แต่ไม่เฉลยโค้ด — ลองแก้ด้วยตัวเองแล้วส่งใหม่`;
+    const extraIssues = issues.filter(x => !cat.e.includes(x.e)).slice(0, 1).map(x => `⚠️ ${x.e}`).join('\n');
+    return `${summary}\n\n${cat.e}${extraIssues ? `\n\n🔎 อีกจุดที่ควรตรวจ:\n${extraIssues}` : ''}\n\n✏️ ลองแก้ตามจุดที่ชี้ แล้วส่งใหม่`;
 }
 
 // Findings in code without running it (Format button warnings, etc.)

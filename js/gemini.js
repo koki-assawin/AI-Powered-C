@@ -21,7 +21,12 @@ const _extractJSON = (text) =>
 // Cache key: store last working endpoint:model so next call skips failed models
 const _GEMINI_EP_CACHE = 'apcc_gemini_ep';
 
-const callGeminiApi = async (prompt, schema = null) => {
+// opts (optional, for latency-sensitive calls such as AI Scaffolding hints):
+//   maxOutputTokens — cap answer length
+//   fast            — turn off "thinking" on gemini-2.5 models (they otherwise think for seconds first)
+//   timeoutMs       — abort one attempt after this long and try the next model
+//   totalMs         — give up on all models after this long (caller falls back to a local answer)
+const callGeminiApi = async (prompt, schema = null, opts = {}) => {
     if (!GEMINI_KEY || GEMINI_KEY.trim() === '') {
         throw new Error('ไม่พบ Gemini API Key กรุณาติดต่อผู้ดูแลระบบ');
     }
@@ -30,6 +35,8 @@ const callGeminiApi = async (prompt, schema = null) => {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: {},
     };
+    if (opts.maxOutputTokens) payload.generationConfig.maxOutputTokens = opts.maxOutputTokens;
+    const _startedAt = Date.now();
 
     if (schema) {
         payload.generationConfig.responseMimeType = 'application/json';
@@ -69,16 +76,30 @@ const callGeminiApi = async (prompt, schema = null) => {
         : _fullAttempts;
 
     for (const { endpoint, model, authFn } of _attempts) {
+        if (opts.totalMs && Date.now() - _startedAt > opts.totalMs) {
+            throw new Error(`AI ตอบช้าเกิน ${Math.round(opts.totalMs / 1000)} วินาที`);
+        }
         const { headers, param, isApiKeyAuth } = authFn(GEMINI_KEY);
         const url = `https://generativelanguage.googleapis.com/${endpoint}/models/${model}:generateContent${param}`;
+        let body = payload;
+        if (opts.fast && model.startsWith('gemini-2.5')) {
+            body = { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingBudget: 0 } } };
+        }
+        const ctrl = opts.timeoutMs && typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs) : null;
         try {
-            const response = await fetch(url, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify(payload),
-            });
-
-            const data = await response.json();
+            let response, data;
+            try {
+                response = await fetch(url, {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify(body),
+                    signal: ctrl ? ctrl.signal : undefined,
+                });
+                data = await response.json();
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
 
             if (response.ok) {
                 const text = data.candidates?.[0]?.content?.parts?.[0]?.text;

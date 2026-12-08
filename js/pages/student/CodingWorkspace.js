@@ -212,7 +212,14 @@ const CodingWorkspace = () => {
         setHintFromTeacher(!!teacherHint);
         if (!teacherHint && typeof logUsageEvent === 'function') logUsageEvent(userDoc?.id, 'ai_hint', { courseId, assignmentId: currentAssignment.id, hintLevel: nextLevel, userType: userDoc?.role || 'student' });
         setHintLoading(true);
-        setScaffoldHint('');
+        // แสดงคำใบ้จากระบบตรวจ (ไม่ต้องรอ AI) ทันที แล้วค่อยแทนด้วยคำใบ้จาก AI เมื่อได้คำตอบ
+        let preview = '';
+        try {
+            const hintCode = submittedCodeRef.current || code;
+            const diag = typeof diagnoseFailure === 'function' ? diagnoseFailure(hintCode, selectedLanguage, gradeResult?.testResults || []) : null;
+            if (diag && typeof buildLocalHint === 'function') preview = buildLocalHint(nextLevel, diag, { code: hintCode, language: selectedLanguage, title: currentAssignment.title });
+        } catch (e) { preview = ''; }
+        setScaffoldHint(preview);
         hintSourceRef.current = gradeResult;
         try {
             // Use Socratic Coach (Phase 2) if available, else fall back to legacy
@@ -233,7 +240,7 @@ const CodingWorkspace = () => {
             }
             setScaffoldHint(hint);
         } catch (err) {
-            setScaffoldHint('ขออภัย ไม่สามารถขอ AI Scaffolding (คำใบ้) ได้: ' + err.message);
+            if (!preview) setScaffoldHint('ขออภัย ไม่สามารถขอ AI Scaffolding (คำใบ้) ได้: ' + err.message);
         } finally {
             setHintLoading(false);
         }
@@ -1608,13 +1615,18 @@ const CodingWorkspace = () => {
                                                         </button>
                                                     )}
 
-                                                    {hintLoading && (
+                                                    {hintLoading && !scaffoldHint && (
                                                         <div className="text-center py-4">
                                                             <Spinner text="AI Scaffolding กำลังสร้างคำใบ้..." />
                                                         </div>
                                                     )}
+                                                    {hintLoading && scaffoldHint && (
+                                                        <div className="text-xs mt-2" style={{ color: '#9d174d' }}>
+                                                            ⏳ อ่านคำใบ้จากระบบตรวจด้านล่างไปก่อนได้ — AI กำลังปรับคำใบ้ให้ตรงกับโค้ดของคุณ...
+                                                        </div>
+                                                    )}
 
-                                                    {scaffoldHint && !hintLoading && (
+                                                    {scaffoldHint && (
                                                         <div style={{
                                                             background: '#fdf2f8', border: '1px solid #fbcfe8',
                                                             borderRadius: '12px', padding: '14px', marginTop: '8px',
@@ -1624,14 +1636,14 @@ const CodingWorkspace = () => {
                                                                                fontWeight: 700, padding: '2px 8px', borderRadius: '20px' }}>
                                                                     ระดับ {hintLevel}
                                                                 </span>
-                                                                {hintLevel < 4 && (
+                                                                {hintLevel < 4 && !hintLoading && (
                                                                     <button onClick={handleHint}
                                                                         style={{ fontSize: '11px', color: '#ec4899', background: 'none',
                                                                                  border: 'none', cursor: 'pointer', textDecoration: 'underline' }}>
                                                                         ขอระดับ {hintLevel + 1} →
                                                                     </button>
                                                                 )}
-                                                                {hintSourceRef.current !== gradeResult && (
+                                                                {hintSourceRef.current !== gradeResult && !hintLoading && (
                                                                     <button onClick={() => handleHint(true)}
                                                                         title="วิเคราะห์ผลการส่งครั้งล่าสุดอีกครั้ง ที่ระดับเดิม"
                                                                         style={{ fontSize: '11px', color: '#2563eb', background: 'none',
